@@ -7,10 +7,17 @@ import { useAuth } from '@/context/auth';
 import { useT } from '@/context/settings';
 import { errorMessage } from '@/lib/format';
 
-type Props = { visible: boolean; onClose: () => void; onSaved: (c: ServerCustomer) => void; initial?: (Partial<ServerCustomer> & { id: string }) | null };
+type Props = {
+  visible: boolean;
+  onClose: () => void;
+  onSaved: (c: ServerCustomer) => void;
+  initial?: (Partial<ServerCustomer> & { id: string }) | null;
+  /** Collector preselected for a NEW customer (the tab it is being added from). */
+  defaultCollectorId?: string;
+};
 
 /** Create / edit a customer. Always online: a customer must exist on the server before entries can reference it. */
-export function CustomerFormSheet({ visible, onClose, onSaved, initial }: Props) {
+export function CustomerFormSheet({ visible, onClose, onSaved, initial, defaultCollectorId }: Props) {
   const { user } = useAuth();
   const t = useT();
   const manager = user?.role !== 'COLLECTOR';
@@ -29,7 +36,7 @@ export function CustomerFormSheet({ visible, onClose, onSaved, initial }: Props)
       defaultSavings: String(initial?.defaultSavings ?? initial?.defaultDailyAmount ?? ''),
       defaultLoan: String(initial?.defaultLoan ?? ''),
       defaultInterest: String(initial?.defaultInterest ?? ''),
-      collectorId: initial?.assignments?.[0]?.collectorId ?? '',
+      collectorId: initial ? (initial.assignments?.[0]?.collectorId ?? '') : (defaultCollectorId ?? ''),
     });
     if (manager) {
       setCollectorsError(null);

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { getCustomers, createCustomer, updateCustomer, deleteCustomer } from '../api/customers.js';
 import { getCollectors } from '../api/collectors.js';
 import CustomerForm from '../components/forms/CustomerForm.jsx';
@@ -8,6 +8,17 @@ import { Plus } from 'lucide-react';
 import { formatMoney } from '../utils/helpers.js';
 import { toast, confirmDialog } from '../components/common/Toast.jsx';
 
+// Tab keys other than a collector id
+const ALL = 'all';
+const UNASSIGNED = 'unassigned';
+
+const isUnassigned = (c) => !c.assignments?.length;
+const inTab = (c, tab) => {
+  if (tab === ALL) return true;
+  if (tab === UNASSIGNED) return isUnassigned(c);
+  return c.assignments?.some((a) => a.collectorId === tab);
+};
+
 export default function Customers() {
   const [customers, setCustomers] = useState([]);
   const [collectors, setCollectors] = useState([]);
@@ -16,6 +27,7 @@ export default function Customers() {
   const [editingCustomer, setEditingCustomer] = useState(null);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
+  const [tab, setTab] = useState(ALL);
 
   useEffect(() => {
     loadData();
@@ -79,11 +91,35 @@ export default function Customers() {
     }
   };
 
+  // One tab per collector (active ones, plus any inactive one that still has customers)
+  const tabs = useMemo(() => {
+    const shown = collectors
+      .map((col) => ({ col, count: customers.filter((c) => inTab(c, col.id)).length }))
+      .filter(({ col, count }) => col.isActive || count > 0)
+      .sort((a, b) => a.col.name.localeCompare(b.col.name));
+    // An admin may have two collectors with the same name: tell them apart by email
+    const repeated = (name) => shown.filter((x) => x.col.name === name).length > 1;
+    return [
+      { key: ALL, label: 'All', count: customers.length },
+      ...shown.map(({ col, count }) => ({
+        key: col.id,
+        label: repeated(col.name) ? `${col.name} (${col.email})` : col.name,
+        count,
+        active: col.isActive,
+      })),
+      { key: UNASSIGNED, label: 'Unassigned', count: customers.filter(isUnassigned).length },
+    ];
+  }, [collectors, customers]);
+
+  const current = tabs.find((t) => t.key === tab) || tabs[0];
+  const showCollector = current.key === ALL;
+
   const filteredCustomers = customers.filter(
     (c) =>
-      c.name.toLowerCase().includes(search.toLowerCase()) ||
-      c.accountNo.toLowerCase().includes(search.toLowerCase()) ||
-      (c.phone && c.phone.includes(search))
+      inTab(c, current.key) &&
+      (c.name.toLowerCase().includes(search.toLowerCase()) ||
+        c.accountNo.toLowerCase().includes(search.toLowerCase()) ||
+        (c.phone && c.phone.includes(search)))
   );
 
   if (loading) return <Loading />;
@@ -107,6 +143,24 @@ export default function Customers() {
 
       {/* Filter and Table */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-4">
+        {collectors.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Customers by collector">
+            {tabs.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={t.key === current.key}
+                onClick={() => setTab(t.key)}
+                className={`flex-shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-semibold border transition-colors ${
+                  t.key === current.key ? 'bg-primary-500 text-white border-primary-500' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                {t.label} ({t.count})
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex justify-between items-center">
           <input
             type="text"
@@ -119,7 +173,7 @@ export default function Customers() {
 
         {filteredCustomers.length === 0 ? (
           <div className="text-center py-10 text-gray-400">
-            No customers found matching "{search}".
+            {search ? `No customers found matching "${search}".` : 'No customers in this list yet.'}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -129,7 +183,7 @@ export default function Customers() {
                   <th className="px-4 py-3">Account No</th>
                   <th className="px-4 py-3">Customer Name</th>
                   <th className="px-4 py-3 text-right">Usual daily</th>
-                  <th className="px-4 py-3">Collector</th>
+                  {showCollector && <th className="px-4 py-3">Collector</th>}
                   <th className="px-4 py-3">Phone</th>
                   <th className="px-4 py-3">Address</th>
                   <th className="px-4 py-3 text-right">Actions</th>
@@ -156,11 +210,13 @@ export default function Customers() {
                         );
                       })()}
                     </td>
-                    <td className="px-4 py-3 text-gray-700">
-                      {collectors.find((col) => col.id === c.assignments?.[0]?.collectorId)?.name || (
-                        <span className="text-gray-400">Unassigned</span>
-                      )}
-                    </td>
+                    {showCollector && (
+                      <td className="px-4 py-3 text-gray-700">
+                        {collectors.find((col) => col.id === c.assignments?.[0]?.collectorId)?.name || (
+                          <span className="text-gray-400">Unassigned</span>
+                        )}
+                      </td>
+                    )}
                     <td className="px-4 py-3 text-gray-500">
                       {c.phone || '-'}
                     </td>
@@ -198,6 +254,7 @@ export default function Customers() {
         <CustomerForm
           initialData={editingCustomer}
           collectors={collectors}
+          defaultCollectorId={current.active ? current.key : ''}
           onSubmit={handleSubmit}
           onCancel={() => setModalOpen(false)}
           loading={saving}

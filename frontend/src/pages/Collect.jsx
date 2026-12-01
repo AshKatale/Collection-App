@@ -14,6 +14,7 @@ import {
   X,
   Sparkles,
   Send,
+  ArrowUpDown,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { getCustomers, createCustomer } from '../api/customers.js';
@@ -26,9 +27,13 @@ import CustomerForm from '../components/forms/CustomerForm.jsx';
 import RequestAccessModal from '../components/common/RequestAccessModal.jsx';
 import { getAccessRequests } from '../api/access.js';
 import { toast, confirmDialog } from '../components/common/Toast.jsx';
+import { getSequence } from '../api/sequence.js';
+import { applySequence } from '../utils/sequence.js';
+import ArrangeSequence from '../components/collect/ArrangeSequence.jsx';
 
 const TYPES = ['SAVINGS', 'LOAN', 'INTEREST'];
 const CUSTOMER_CACHE = 'collect_customers_v1';
+const SEQUENCE_CACHE = 'collect_sequence_v1';
 
 /** Customer's usual amount per type (old customers: the single legacy amount counts as Savings). */
 const usualOf = (c) => ({
@@ -59,6 +64,22 @@ const writeCustomerFallback = (userId, list) => {
   }
 };
 
+const readSequenceCache = (userId) => {
+  try {
+    const cached = JSON.parse(localStorage.getItem(SEQUENCE_CACHE));
+    return cached?.userId === userId ? cached.ids : [];
+  } catch {
+    return [];
+  }
+};
+const writeSequenceCache = (userId, ids) => {
+  try {
+    localStorage.setItem(SEQUENCE_CACHE, JSON.stringify({ userId, ids }));
+  } catch {
+    /* ignore */
+  }
+};
+
 export default function Collect() {
   const { user } = useAuth();
   const isCollector = user?.role === 'COLLECTOR';
@@ -77,6 +98,22 @@ export default function Collect() {
   const [dateWritable, setDateWritable] = useState(true);
   const [requestOpen, setRequestOpen] = useState(false);
   const [myRequests, setMyRequests] = useState([]);
+  const [sequence, setSequence] = useState(() => readSequenceCache(user.id)); // my saved order of customer ids
+  const [arranging, setArranging] = useState(false);
+  const [canArrange, setCanArrange] = useState(true);
+
+  useEffect(() => {
+    getSequence()
+      .then((res) => {
+        const ids = res.data?.data?.customerIds || [];
+        setSequence(ids);
+        writeSequenceCache(user.id, ids);
+      })
+      .catch((err) => {
+        // offline: keep the cached order. A server without this feature: hide the button.
+        if (err.response?.status === 404) setCanArrange(false);
+      });
+  }, [user.id]);
 
   // Collectors may add / change today's entries, or a date their owner approved.
   // The server tells us which (dateWritable); everything else is view-only for them.
@@ -168,15 +205,30 @@ export default function Collect() {
   const dayTotal = useMemo(() => [...perCustomer.values()].reduce((sum, s) => sum + totalOf(s), 0), [perCustomer]);
   const doneCount = customers.filter((c) => totalOf(perCustomer.get(c.id)) > 0).length;
 
+  // customers in my sequence; each keeps its position number even when the list is filtered
+  const ordered = useMemo(() => applySequence(customers, sequence), [customers, sequence]);
+  const positions = useMemo(() => new Map(ordered.map((c, i) => [c.id, i + 1])), [ordered]);
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return customers.filter((c) => {
+    return ordered.filter((c) => {
       const done = totalOf(perCustomer.get(c.id)) > 0;
       if (filter === 'pending' && done) return false;
       if (filter === 'done' && !done) return false;
       return !q || String(c.accountNo).toLowerCase().includes(q) || c.name.toLowerCase().includes(q);
     });
-  }, [customers, perCustomer, search, filter]);
+  }, [ordered, perCustomer, search, filter]);
+
+  /** After "Save & next": open the next customer in my sequence who has nothing recorded for this day. */
+  const openNext = (after) => {
+    const from = ordered.findIndex((c) => c.id === after.id);
+    for (let step = 1; step < ordered.length; step += 1) {
+      const c = ordered[(from + step) % ordered.length];
+      if (!(totalOf(perCustomer.get(c.id)) > 0)) return setActive(c);
+    }
+    setActive(null);
+    return toast.success('All customers are collected');
+  };
 
   /** Save new amounts for one customer: one atomic request, offline-safe. */
   const saveCollection = async (customer, amounts) => {
@@ -250,6 +302,23 @@ export default function Collect() {
 
   const activeData = active ? perCustomer.get(active.id) : null;
 
+  if (arranging) {
+    return (
+      <div className="max-w-3xl mx-auto">
+        <ArrangeSequence
+          user={user}
+          customers={customers}
+          onClose={() => setArranging(false)}
+          onSaved={(userId, ids) => {
+            if (userId !== user.id) return;
+            setSequence(ids);
+            writeSequenceCache(user.id, ids);
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-3xl mx-auto space-y-4">
       {/* Header: date + totals */}
@@ -261,9 +330,16 @@ export default function Collect() {
               {user?.name} · {customers.length} customers
             </p>
           </div>
-          <button onClick={() => setAddOpen(true)} className="btn-outline text-sm !py-1.5">
-            <UserPlus className="h-4 w-4" /> Add customer
-          </button>
+          <div className="flex flex-wrap justify-end gap-2">
+            {canArrange && (
+              <button onClick={() => setArranging(true)} className="btn-outline text-sm !py-1.5" disabled={loading}>
+                <ArrowUpDown className="h-4 w-4" /> Arrange
+              </button>
+            )}
+            <button onClick={() => setAddOpen(true)} className="btn-outline text-sm !py-1.5">
+              <UserPlus className="h-4 w-4" /> Add customer
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1">
@@ -381,6 +457,7 @@ export default function Collect() {
                     ) : (
                       <Circle className="h-6 w-6 text-gray-300 flex-shrink-0" />
                     )}
+                    <span className="w-7 flex-shrink-0 text-right text-xs font-bold text-gray-400 tabular-nums">{positions.get(c.id)}</span>
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold text-gray-900 truncate">{c.name}</p>
                       <p className="text-xs text-gray-500">
@@ -422,6 +499,7 @@ export default function Collect() {
           rows={activeData?.rows || []}
           onClose={() => setActive(null)}
           onSave={saveCollection}
+          onNext={openNext}
           onChangeAmount={changeAmount}
           onRemove={removeEntry}
         />
@@ -439,7 +517,7 @@ export default function Collect() {
 }
 
 /** Bottom sheet for one customer: what was collected + add more. */
-function CustomerSheet({ customer, date, canWrite, rows, onClose, onSave, onChangeAmount, onRemove }) {
+function CustomerSheet({ customer, date, canWrite, rows, onClose, onSave, onNext, onChangeAmount, onRemove }) {
   // Pre-fill with the customer's usual amounts (x2 on Monday), editable.
   // Not when something is already recorded for the day, so a second save can't double-count.
   const [amounts, setAmounts] = useState(() => {
@@ -463,9 +541,13 @@ function CustomerSheet({ customer, date, canWrite, rows, onClose, onSave, onChan
     e.preventDefault();
     if (!hasAny) return toast.error('Enter at least one amount');
     setSaving(true);
+    // which button was pressed: "Save & next" or plain save
+    const goNext = e.nativeEvent.submitter?.value === 'next';
     const ok = await onSave(customer, amounts);
     setSaving(false);
-    if (ok) onClose();
+    if (!ok) return;
+    if (goNext) onNext(customer);
+    else onClose();
   };
 
   return (
@@ -567,9 +649,14 @@ function CustomerSheet({ customer, date, canWrite, rows, onClose, onSave, onChan
               ) : null}
             </div>
           ))}
-          <button type="submit" disabled={saving || !hasAny} className="btn-primary w-full !py-3 text-base">
-            {saving ? 'Saving…' : 'Save collection'}
-          </button>
+          <div className="flex gap-2">
+            <button type="submit" value="save" disabled={saving || !hasAny} className="btn-outline flex-1 !py-3 text-base">
+              {saving ? 'Saving…' : 'Save'}
+            </button>
+            <button type="submit" value="next" disabled={saving || !hasAny} className="btn-primary flex-[2] !py-3 text-base">
+              {saving ? 'Saving…' : 'Save & next'}
+            </button>
+          </div>
         </form>
       ) : (
         <p className="text-sm text-gray-500 flex items-center gap-2">

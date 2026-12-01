@@ -4,7 +4,7 @@ import { AppText, Badge, Banner, Button, Card, Empty, Icon, Screen, confirm, toa
 import { openReauth } from '@/components/reauth';
 import { useT } from '@/context/settings';
 import { useLocal } from '@/hooks/data';
-import { discardOp, outboxRows, OutboxRow, parsePayload, retryFailed } from '@/db/repo';
+import { discardOp, getLocalSequence, outboxRows, OutboxRow, parsePayload, retryFailed } from '@/db/repo';
 import { formatDateTime, formatDate, formatMoney } from '@/lib/format';
 import { localDataChanged, refreshCounts, syncNow, useSync } from '@/sync/engine';
 import { useTheme } from '@/theme';
@@ -33,6 +33,7 @@ export default function SyncScreen() {
     else toast.error(out.message || t('Sync failed'));
   };
 
+  const orderWaiting = useLocal(async () => (await getLocalSequence()).dirty, [s.pending], false);
   const failed = ops.data.filter((o) => o.status === 'failed');
   const waiting = ops.data.filter((o) => o.status !== 'failed');
 
@@ -140,7 +141,15 @@ export default function SyncScreen() {
 
       <View style={{ gap: 8 }}>
         <AppText weight="bold">{t('Waiting to upload')}</AppText>
-        {waiting.length === 0 ? (
+        {orderWaiting.data ? (
+          <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Icon name="upload-cloud" size={16} color="primary" />
+            <AppText weight="semibold" style={{ flex: 1 }}>
+              {t('Collect order changed')}
+            </AppText>
+          </Card>
+        ) : null}
+        {waiting.length === 0 && !orderWaiting.data ? (
           <Empty icon="check-circle" title={t('Nothing waiting')} text={t('All your changes are on the server.')} />
         ) : (
           waiting.map((o) => (

@@ -1,8 +1,9 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { getDb, tx, withLock } from './index';
+import { getDb, getMeta, setMeta, tx, withLock } from './index';
 import type { EntryType, PullData, ServerCustomer, ServerEntry, SyncOp, SyncResult, User } from '@/api/endpoints';
 import { uuid } from '@/lib/id';
 import { byAccount } from '@/lib/format';
+import { applySequence } from '@/lib/sequence';
 
 export type LocalCustomer = {
   id: string;
@@ -58,6 +59,36 @@ export const parsePayload = (r: OutboxRow): SyncOp => JSON.parse(r.payload);
 export async function listCustomers(): Promise<LocalCustomer[]> {
   const rows = await getDb().getAllAsync<LocalCustomer>('SELECT * FROM customers');
   return rows.sort(byAccount);
+}
+
+/* ───────────────────────── my Collect-screen order ───────────────────────── */
+
+/** `dirty`: changed on this phone and not yet uploaded. An empty list means account-number order. */
+export type LocalSequence = { ids: string[]; dirty: boolean; changedAt: number };
+
+export async function getLocalSequence(): Promise<LocalSequence> {
+  return (await getMeta<LocalSequence>('sequence')) ?? { ids: [], dirty: false, changedAt: 0 };
+}
+
+/** The user arranged (or reset) their order on this phone. Works offline; uploaded by the next sync. */
+export async function saveLocalSequence(ids: string[]): Promise<void> {
+  await setMeta('sequence', { ids, dirty: true, changedAt: Date.now() } satisfies LocalSequence);
+}
+
+/**
+ * Store what the server has, unless the order was changed on the phone after `seenChangedAt`
+ * (then the local change wins and is uploaded by the next sync).
+ */
+export async function acceptServerSequence(ids: string[], seenChangedAt: number): Promise<void> {
+  const now = await getLocalSequence();
+  if (now.changedAt !== seenChangedAt) return;
+  await setMeta('sequence', { ids, dirty: false, changedAt: seenChangedAt } satisfies LocalSequence);
+}
+
+/** Customers in the order the user arranged for the Collect screen. */
+export async function listCustomersInSequence(): Promise<LocalCustomer[]> {
+  const [customers, sequence] = await Promise.all([listCustomers(), getLocalSequence()]);
+  return applySequence(customers, sequence.ids);
 }
 
 export async function getCustomer(id: string): Promise<LocalCustomer | null> {

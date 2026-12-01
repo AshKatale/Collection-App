@@ -47,6 +47,7 @@ model User {
   entriesCreated Entry[]             @relation("EntryCreator")
   accessAsCollector AccessRequest[]  @relation("AccessCollector")
   accessAsOwner  AccessRequest[]     @relation("AccessOwner")
+  collectSequence CollectSequence?
 }
 
 model Customer {
@@ -286,4 +287,16 @@ model LedgerAudit {
   createdAt  DateTime @default(now())
 
   @@index([customerId, createdAt])
+}
+
+// The order in which a user's Collect screen lists customers (their route). One per user; the user
+// themselves, their Owner (for collectors) or an Admin may arrange it. Without a row: account-number order.
+model CollectSequence {
+  userId        String   @id
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // customer ids in order; customers missing from the list are shown at the end
+  customerIds   String[]
+  updatedById   String
+  updatedByName String
+  updatedAt     DateTime @updatedAt
 }

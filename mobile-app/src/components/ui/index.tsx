@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -11,6 +11,7 @@ import {
   StyleProp,
   TextInput,
   TextInputProps,
+  useWindowDimensions,
   View,
   ViewStyle,
 } from 'react-native';
@@ -102,6 +103,10 @@ export function Button({
 }
 
 /* ───────── Inputs ───────── */
+/** Inside a bottom sheet: lets a focused field ask the sheet to keep it clear of the keyboard. */
+type ViewRef = React.ComponentRef<typeof View>;
+const SheetFocusContext = createContext<((field: ViewRef) => void) | null>(null);
+
 export function Field({
   label,
   error,
@@ -112,8 +117,10 @@ export function Field({
 }: TextInputProps & { label?: string; error?: string | null; hint?: string; right?: React.ReactNode }) {
   const theme = useTheme();
   const [focus, setFocus] = useState(false);
+  const box = useRef<ViewRef>(null);
+  const revealInSheet = useContext(SheetFocusContext);
   return (
-    <View style={{ gap: 4 }}>
+    <View ref={box} style={{ gap: 4 }}>
       {label ? (
         <AppText size={13} weight="semibold" color="textMuted">
           {label}
@@ -125,6 +132,7 @@ export function Field({
           {...rest}
           onFocus={(e) => {
             setFocus(true);
+            if (box.current) revealInSheet?.(box.current);
             rest.onFocus?.(e);
           }}
           onBlur={(e) => {
@@ -205,13 +213,13 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
 }
 
 /* ───────── Screen scaffolding ───────── */
-export function ScreenHeader({ title, subtitle, back, right }: { title: string; subtitle?: string; back?: boolean; right?: React.ReactNode }) {
+export function ScreenHeader({ title, subtitle, back, right, onBack }: { title: string; subtitle?: string; back?: boolean; right?: React.ReactNode; onBack?: () => void }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   return (
     <View style={{ backgroundColor: theme.header, paddingTop: insets.top + 8, paddingBottom: 12, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       {back ? (
-        <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} hitSlop={10} accessibilityLabel="Back" style={{ padding: 4 }}>
+        <Pressable onPress={onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/')))} hitSlop={10} accessibilityLabel="Back" style={{ padding: 4 }}>
           <Feather name="arrow-left" size={24} color="#fff" />
         </Pressable>
       ) : null}
@@ -290,21 +298,87 @@ export function Screen({
 }
 
 /* ───────── Bottom sheet ───────── */
-export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title?: string; children: React.ReactNode }) {
+/**
+ * Android: a Modal is its own window and (with edge-to-edge) is NOT resized for the keyboard, so a field
+ * near the bottom ends up hidden behind it. When a field is focused the sheet therefore grows to the full
+ * screen and scrolls that field to the top, well above any keyboard. This needs no keyboard measurements,
+ * so it behaves the same on every phone. iOS uses KeyboardAvoidingView.
+ */
+export function Sheet({
+  visible,
+  onClose,
+  title,
+  children,
+  resetKey,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  title?: string;
+  children: React.ReactNode;
+  /** Change this when the sheet stays open but shows something new: it goes back to normal size, scrolled to the top. */
+  resetKey?: string;
+}) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const [typing, setTyping] = useState(false);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const content = useRef<ViewRef>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // start as a normal bottom sheet every time it is opened
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (wasVisible !== visible) {
+    setWasVisible(visible);
+    if (!visible) setTyping(false);
+  }
+  const [shownKey, setShownKey] = useState(resetKey);
+  if (shownKey !== resetKey) {
+    setShownKey(resetKey);
+    setTyping(false);
+  }
+  useEffect(() => {
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [resetKey]);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    []
+  );
+
+  const reveal = useCallback((field: ViewRef) => {
+    if (Platform.OS !== 'android') return;
+    setTyping(true);
+    if (timer.current) clearTimeout(timer.current);
+    // wait for the sheet to take its new size before measuring
+    timer.current = setTimeout(() => {
+      if (!content.current) return;
+      field.measureLayout(
+        content.current,
+        (_x: number, y: number) => scroll.current?.scrollTo({ y: Math.max(0, y - 8), animated: true }),
+        () => undefined
+      );
+    }, 150);
+  }, []);
+
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose} statusBarTranslucent>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={{ flex: 1, backgroundColor: theme.overlay }} onPress={() => (Keyboard.dismiss(), onClose())} />
+        <Pressable
+          style={[{ backgroundColor: theme.overlay }, typing ? { height: insets.top + 8 } : { flex: 1 }]}
+          onPress={() => (Keyboard.dismiss(), onClose())}
+        />
         <View
-          style={{
-            backgroundColor: theme.card,
-            borderTopLeftRadius: 20,
-            borderTopRightRadius: 20,
-            maxHeight: '88%',
-            paddingBottom: Math.max(insets.bottom, 12),
-          }}
+          style={[
+            {
+              backgroundColor: theme.card,
+              borderTopLeftRadius: 20,
+              borderTopRightRadius: 20,
+              paddingBottom: Math.max(insets.bottom, 12),
+            },
+            typing ? { flex: 1 } : { maxHeight: '88%' },
+          ]}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, paddingBottom: 8 }}>
             <AppText size={17} weight="bold" style={{ flex: 1 }} numberOfLines={2}>
@@ -314,8 +388,17 @@ export function Sheet({ visible, onClose, title, children }: { visible: boolean;
               <Feather name="x" size={22} color={theme.textMuted} />
             </Pressable>
           </View>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingTop: 4, gap: 12 }}>
-            {children}
+          <ScrollView
+            ref={scroll}
+            keyboardShouldPersistTaps="handled"
+            // the extra space lets even the last field scroll up above the keyboard
+            contentContainerStyle={{ padding: 16, paddingTop: 4, paddingBottom: typing ? Math.round(height * 0.6) : 16 }}
+          >
+            <SheetFocusContext.Provider value={reveal}>
+              <View ref={content} collapsable={false} style={{ gap: 12 }}>
+                {children}
+              </View>
+            </SheetFocusContext.Provider>
           </ScrollView>
         </View>
       </KeyboardAvoidingView>

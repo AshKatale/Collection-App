@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
+import { router } from 'expo-router';
 import { AppText, Banner, Button, Card, Empty, Field, useDebounced, Icon, Loading, ScreenHeader, Segmented, Sheet, Badge, confirm, toast } from '@/components/ui';
 import { DateStepper } from '@/components/date-field';
 import { SyncPill } from '@/components/sync-pill';
@@ -8,7 +9,7 @@ import { CustomerFormSheet } from '@/components/customer-form';
 import { useAuth } from '@/context/auth';
 import { useT } from '@/context/settings';
 import { useLocal } from '@/hooks/data';
-import { editAmount, entriesForDate, getGrants, listCustomers, LocalCustomer, LocalEntry, removeEntry, saveCollection } from '@/db/repo';
+import { editAmount, entriesForDate, getGrants, listCustomers, LocalCustomer, LocalEntry, removeEntry, saveCollection, listCustomersInSequence } from '@/db/repo';
 import { getMeta } from '@/db';
 import { formatDate, formatMoney, isMonday } from '@/lib/format';
 import { todayISO } from '@/lib/today';
@@ -37,7 +38,7 @@ export default function Collect() {
   const [requestOpen, setRequestOpen] = useState(false);
   const [myRequests, setMyRequests] = useState<{ fromDate: string; toDate: string }[]>([]);
 
-  const customers = useLocal(listCustomers, [], [] as LocalCustomer[]);
+  const customers = useLocal(listCustomersInSequence, [], [] as LocalCustomer[]); // in my arranged order
   const entries = useLocal(() => entriesForDate(date), [date], [] as LocalEntry[]);
   const grants = useLocal(getGrants, [], [] as { fromDate: string; toDate: string }[]);
 
@@ -75,6 +76,20 @@ export default function Collect() {
   }, [customers.data, perCustomer, q, filter]);
 
   const openCustomer = useCallback((c: LocalCustomer) => setActive(c), []);
+  // each customer keeps its position number even when the list is filtered
+  const positions = useMemo(() => new Map(customers.data.map((c, i) => [c.id, i + 1])), [customers.data]);
+
+  /** After "Save & next": open the next customer in my order who has nothing recorded for this day. */
+  const openNext = (after: LocalCustomer) => {
+    const list = customers.data;
+    const from = list.findIndex((c) => c.id === after.id);
+    for (let step = 1; step < list.length; step += 1) {
+      const c = list[(from + step) % list.length];
+      if (!(totalOf(perCustomer.get(c.id)) > 0)) return setActive(c);
+    }
+    setActive(null);
+    toast.success(t('All customers are collected'));
+  };
 
   const save = async (customer: LocalCustomer, amounts: Partial<Record<EntryType, number>>) => {
     if (!user) return false;
@@ -194,6 +209,9 @@ export default function Collect() {
         right={
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <SyncPill />
+            <Pressable onPress={() => router.push('/arrange' as any)} hitSlop={8} accessibilityLabel="Arrange order" style={{ padding: 6 }}>
+              <Icon name="shuffle" size={21} color="#fff" />
+            </Pressable>
             <Pressable
               onPress={() => setAddOpen(true)}
               hitSlop={8}
@@ -234,20 +252,20 @@ export default function Collect() {
         }
         renderItem={({ item, index }) => (
           <View style={{ marginHorizontal: 14, borderTopLeftRadius: index === 0 ? radius.xl : 0, borderTopRightRadius: index === 0 ? radius.xl : 0, overflow: 'hidden' }}>
-            <CustomerRow customer={item} slot={perCustomer.get(item.id)} date={date} canWrite={canWrite} onPress={openCustomer} />
+            <CustomerRow position={positions.get(item.id) ?? 0} customer={item} slot={perCustomer.get(item.id)} date={date} canWrite={canWrite} onPress={openCustomer} />
           </View>
         )}
       />
 
       {active ? (
         <CustomerSheet
-          key={active.id}
           customer={active}
           date={date}
           canWrite={canWrite}
           rows={activeSlot?.rows ?? []}
           onClose={() => setActive(null)}
           onSave={save}
+          onNext={openNext}
           onChangeAmount={change}
           onRemove={remove}
         />
@@ -269,7 +287,7 @@ export default function Collect() {
   );
 }
 
-const CustomerRow = memo(function CustomerRow({ customer: c, slot, date, canWrite, onPress }: { customer: LocalCustomer; slot?: Slot; date: string; canWrite: boolean; onPress: (c: LocalCustomer) => void }) {
+const CustomerRow = memo(function CustomerRow({ position, customer: c, slot, date, canWrite, onPress }: { position: number; customer: LocalCustomer; slot?: Slot; date: string; canWrite: boolean; onPress: (c: LocalCustomer) => void }) {
   const theme = useTheme();
   const t = useT();
   const total = totalOf(slot);
@@ -293,6 +311,9 @@ const CustomerRow = memo(function CustomerRow({ customer: c, slot, date, canWrit
       })}
     >
       <Icon name={total > 0 ? 'check-circle' : 'circle'} size={24} color={total > 0 ? 'success' : 'textFaint'} />
+      <AppText size={12} weight="bold" color="textFaint" tabular align="right" style={{ minWidth: 24, marginLeft: -4 }}>
+        {position}
+      </AppText>
       <View style={{ flex: 1 }}>
         <AppText weight="semibold" numberOfLines={1}>
           {c.name}
@@ -325,26 +346,33 @@ const CustomerRow = memo(function CustomerRow({ customer: c, slot, date, canWrit
   );
 });
 
-/** Bottom sheet for one customer: what was collected + add more. */
-function CustomerSheet({
-  customer,
-  date,
-  canWrite,
-  rows,
-  onClose,
-  onSave,
-  onChangeAmount,
-  onRemove,
-}: {
+type CustomerSheetProps = {
   customer: LocalCustomer;
   date: string;
   canWrite: boolean;
   rows: LocalEntry[];
   onClose: () => void;
   onSave: (c: LocalCustomer, a: Partial<Record<EntryType, number>>) => Promise<boolean>;
+  onNext: (c: LocalCustomer) => void;
   onChangeAmount: (e: LocalEntry, amount: number) => Promise<boolean>;
   onRemove: (e: LocalEntry) => Promise<void>;
-}) {
+};
+
+/**
+ * Bottom sheet for one customer. The sheet itself stays open when "Save & next" moves to another
+ * customer (closing one modal while opening another is unreliable on iOS); only its content restarts.
+ */
+function CustomerSheet(props: CustomerSheetProps) {
+  const { customer, onClose } = props;
+  return (
+    <Sheet visible onClose={onClose} title={`${customer.accountNo} · ${customer.name}`} resetKey={customer.id}>
+      <CustomerBody key={customer.id} {...props} />
+    </Sheet>
+  );
+}
+
+/** What was collected for this customer on the day + add more. */
+function CustomerBody({ customer, date, canWrite, rows, onClose, onSave, onNext, onChangeAmount, onRemove }: CustomerSheetProps) {
   const theme = useTheme();
   const t = useT();
   const factor = isMonday(date) ? 2 : 1;
@@ -364,8 +392,19 @@ function CustomerSheet({
 
   const editable = () => canWrite;
 
+  const submit = async (goNext: boolean) => {
+    if (saving) return;
+    if (!hasAny) return toast.error(t('Enter at least one amount'));
+    setSaving(true);
+    const ok = await onSave(customer, Object.fromEntries(TYPES.map((x) => [x, Number(amounts[x]) || 0])));
+    setSaving(false);
+    if (!ok) return;
+    if (goNext) onNext(customer);
+    else onClose();
+  };
+
   return (
-    <Sheet visible onClose={onClose} title={`${customer.accountNo} · ${customer.name}`}>
+    <>
       <AppText size={12} color="textMuted" style={{ marginTop: -6 }}>
         {formatDate(date)}
       </AppText>
@@ -472,21 +511,14 @@ function CustomerSheet({
               ) : null}
             </View>
           ))}
-          <Button
-            title={saving ? t('Saving…') : t('Save collection')}
-            disabled={!hasAny}
-            loading={saving}
-            onPress={async () => {
-              if (!hasAny) return toast.error(t('Enter at least one amount'));
-              setSaving(true);
-              const ok = await onSave(
-                customer,
-                Object.fromEntries(TYPES.map((x) => [x, Number(amounts[x]) || 0]))
-              );
-              setSaving(false);
-              if (ok) onClose();
-            }}
-          />
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <View style={{ flex: 1 }}>
+              <Button variant="outline" title={t('Save')} disabled={!hasAny || saving} onPress={() => submit(false)} />
+            </View>
+            <View style={{ flex: 1.6 }}>
+              <Button title={saving ? t('Saving…') : t('Save & next')} disabled={!hasAny} loading={saving} onPress={() => submit(true)} />
+            </View>
+          </View>
         </View>
       ) : (
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
@@ -496,6 +528,6 @@ function CustomerSheet({
           </AppText>
         </View>
       )}
-    </Sheet>
+    </>
   );
 }

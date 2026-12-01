@@ -4,6 +4,8 @@ import { toast } from '../common/Toast.jsx';
 export default function CustomerForm({
   initialData = null,
   collectors = [],
+  // collector preselected for a NEW customer (the tab it is being added from)
+  defaultCollectorId = '',
   onSubmit,
   onCancel,
   loading = false,
@@ -16,7 +18,7 @@ export default function CustomerForm({
     defaultSavings: '',
     defaultLoan: '',
     defaultInterest: '',
-    collectorId: '',
+    collectorId: defaultCollectorId,
   });
 
   useEffect(() => {

@@ -88,6 +88,12 @@ export const pushApi = (ops: SyncOp[]) => post<{ results: SyncResult[]; today: s
 export const pullApi = (days: number, since?: string, sig?: string) =>
   get<PullData>('/sync/pull', { days, ...(since && sig ? { since, sig } : {}) }, { timeout: SYNC_TIMEOUT_MS });
 
+/* Collect-screen order (own, or - for owners / admins - a collector's) */
+export type SequenceData = { userId: string; customerIds: string[]; updatedAt: string | null; updatedByName: string | null };
+export const getSequenceApi = (userId?: string) => get<SequenceData>('/collect-sequence', userId ? { userId } : undefined);
+export const saveSequenceApi = (customerIds: string[], userId?: string) => put<SequenceData>('/collect-sequence', { customerIds, userId });
+export const resetSequenceApi = (userId?: string) => del<SequenceData>(`/collect-sequence${userId ? `?userId=${encodeURIComponent(userId)}` : ''}`);
+
 /* customers */
 export const getCustomers = () => get<ServerCustomer[]>('/customers');
 export const createCustomerApi = (data: Record<string, any>) => post<ServerCustomer>('/customers', data);

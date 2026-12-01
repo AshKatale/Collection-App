@@ -24,6 +24,7 @@ const adminRoutes = require('./routes/admin');
 const accessRoutes = require('./routes/access');
 const syncRoutes = require('./routes/sync');
 const ledgerRoutes = require('./routes/ledger');
+const sequenceRoutes = require('./routes/sequence');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -36,6 +37,8 @@ app.set('trust proxy', 1);
 app.use(helmet());
 app.use(compression());
 app.use(cors({ origin: allowedOrigins, credentials: true }));
+// A long customer sequence is bigger than the normal request limit (must come before the general parser)
+app.use('/api/collect-sequence', express.json({ limit: '1mb' }));
 app.use(express.json({ limit: '100kb' }));
 
 // Request log (method, path, status, ms)
@@ -71,6 +74,7 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/access', accessRoutes);
 app.use('/api/ledger', ledgerRoutes); // web only, Admin / Owner
+app.use('/api/collect-sequence', sequenceRoutes);
 app.use('/api/sync', syncRoutes); // mobile app only
 
 app.use((req, res) => {

@@ -77,6 +77,15 @@ Collectors-App/
 
 ---
 
+## 🔀 Collect screen order
+
+- Every user arranges their own Collect list (drag, or type a position); Owners / Admins can also arrange a collector's. One order, used every day; the last save wins.
+- Saved in the `CollectSequence` table (`/api/collect-sequence`), so it is the same on web and mobile; the app can arrange offline and upload later.
+- Reports and PDFs stay in their usual order.
+- New database table: run `npm run db:push` on the production database before deploying.
+
+---
+
 ## 📒 Customer Ledger (`/ledger`, web only, Admin and Owner)
 
 - Loan repayment, interest received and daily collection come from the normal **Loan**, **Interest** and **Savings** collections.

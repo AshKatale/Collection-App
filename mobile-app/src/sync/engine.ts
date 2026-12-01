@@ -1,10 +1,10 @@
 import { AppState } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { useSyncExternalStore } from 'react';
-import { pullApi, pushApi, refreshApi } from '@/api/endpoints';
+import { getSequenceApi, pullApi, pushApi, refreshApi, resetSequenceApi, saveSequenceApi } from '@/api/endpoints';
 import { getAuthToken, setAuthToken, setReachabilityHandler } from '@/api/client';
 import { isDbOpen, setMeta, getMeta } from '@/db';
-import { applyPull, applyResults, outboxCounts, parsePayload, releaseBatch, resetSending, takeBatch } from '@/db/repo';
+import { acceptServerSequence, applyPull, applyResults, getLocalSequence, outboxCounts, parsePayload, releaseBatch, resetSending, takeBatch } from '@/db/repo';
 import { FULL_PULL_EVERY_MS, PULL_DAYS, PULL_MIN_INTERVAL_MS, PUSH_CHUNK, TOKEN_REFRESH_AFTER_MS } from '@/lib/config';
 import { errorMessage, isNetworkError } from '@/lib/format';
 import { loadSession, saveSession } from '@/lib/session';
@@ -55,8 +55,9 @@ export async function localDataChanged(): Promise<void> {
 export async function refreshCounts(): Promise<void> {
   if (!isDbOpen()) return set({ pending: 0, failed: 0 });
   try {
-    const c = await outboxCounts();
-    set({ pending: c.pending, failed: c.failed });
+    const [c, sequence] = await Promise.all([outboxCounts(), getLocalSequence()]);
+    // a re-arranged Collect list that is not uploaded yet counts as one waiting change
+    set({ pending: c.pending + (sequence.dirty ? 1 : 0), failed: c.failed });
   } catch {
     /* DB closing */
   }
@@ -98,6 +99,19 @@ export function syncNow(opts: SyncOpts = {}): Promise<SyncOutcome> {
   return running;
 }
 
+/** Upload a re-arranged Collect list, or (when asked) fetch the saved one. The last upload wins. */
+async function syncSequence(fetchToo: boolean) {
+  const local = await getLocalSequence();
+  if (!local.dirty && !fetchToo) return;
+  try {
+    const res = !local.dirty ? await getSequenceApi() : local.ids.length ? await saveSequenceApi(local.ids) : await resetSequenceApi();
+    await acceptServerSequence(res.customerIds, local.changedAt);
+  } catch (err: any) {
+    if (isNetworkError(err) || err?.response?.status === 401) throw err;
+    // an older server (or a refusal): keep the order on the phone and carry on with the rest of the sync
+  }
+}
+
 async function doSync(opts: SyncOpts): Promise<SyncOutcome> {
   if (!isDbOpen() || !getAuthToken()) return { ok: false, pushed: 0, failed: 0, offline: false, message: 'Not signed in' };
   set({ syncing: true, lastError: null });
@@ -131,6 +145,7 @@ async function doSync(opts: SyncOpts): Promise<SyncOutcome> {
     // 2) pull the latest customers / entries / permissions.
     //    After a plain save (opts.light) we skip it if we pulled very recently: the save is already on the phone.
     const skipPull = !!opts.light && Date.now() - lastPullAt < PULL_MIN_INTERVAL_MS;
+    await syncSequence(!skipPull);
     if (!skipPull) {
       // Incremental: ask only for what changed since the last pull. A full pull is made when there is no
       // previous pull, the settings changed, or the last full pull is older than FULL_PULL_EVERY_MS.
