@@ -9,6 +9,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleProp,
+  StyleSheet,
   TextInput,
   TextInputProps,
   useWindowDimensions,
@@ -119,6 +120,9 @@ export function Field({
   const [focus, setFocus] = useState(false);
   const box = useRef<ViewRef>(null);
   const revealInSheet = useContext(SheetFocusContext);
+  // A fixed-width box (e.g. the amount editor inside a row) must not also ask to "grow to fill":
+  // flex wins over width, and in a row without a set width the box would collapse to its padding.
+  const fixedWidth = StyleSheet.flatten(style)?.width !== undefined;
   return (
     <View ref={box} style={{ gap: 4 }}>
       {label ? (
@@ -141,7 +145,7 @@ export function Field({
           }}
           style={[
             {
-              flex: 1,
+              ...(fixedWidth ? null : { flex: 1 }),
               fontFamily: FONT.medium,
               fontSize: 16,
               color: theme.text,

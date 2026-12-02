@@ -432,7 +432,7 @@ function CustomerBody({ customer, date, canWrite, rows, onClose, onSave, onNext,
                   </View>
                   {editingId === en.id ? (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                      <Field value={editValue} onChangeText={setEditValue} keyboardType="decimal-pad" autoFocus style={{ width: 96, textAlign: 'right', minHeight: 38, paddingVertical: 6 }} />
+                      <Field value={editValue} onChangeText={setEditValue} keyboardType="decimal-pad" autoFocus selectTextOnFocus style={{ width: 112, height: 42, minHeight: 42, textAlign: 'right', paddingVertical: 4, paddingHorizontal: 10, fontSize: 18, textAlignVertical: 'center' }} />
                       <Pressable
                         hitSlop={8}
                         style={{ padding: 6 }}
