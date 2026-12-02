@@ -289,4 +289,6 @@ export const mr: Record<string, string> = {
   'Move to position (1 to {n})': 'या क्रमांकावर हलवा (1 ते {n})',
   'Move': 'हलवा',
   'Collect order changed': 'वसुलीचा क्रम बदलला',
+  'Next': 'पुढे',
+  'No other pending customers': 'इतर प्रलंबित ग्राहक नाहीत',
 };

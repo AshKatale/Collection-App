@@ -80,13 +80,15 @@ export default function Collect() {
   const positions = useMemo(() => new Map(customers.data.map((c, i) => [c.id, i + 1])), [customers.data]);
 
   /** After "Save & next": open the next customer in my order who has nothing recorded for this day. */
-  const openNext = (after: LocalCustomer) => {
+  const openNext = (after: LocalCustomer, saved: boolean) => {
     const list = customers.data;
     const from = list.findIndex((c) => c.id === after.id);
     for (let step = 1; step < list.length; step += 1) {
       const c = list[(from + step) % list.length];
       if (!(totalOf(perCustomer.get(c.id)) > 0)) return setActive(c);
     }
+    // nobody else is pending: after a save that means everything is collected; after a plain "Next" stay here
+    if (!saved) return toast.info(t('No other pending customers'));
     setActive(null);
     toast.success(t('All customers are collected'));
   };
@@ -353,7 +355,7 @@ type CustomerSheetProps = {
   rows: LocalEntry[];
   onClose: () => void;
   onSave: (c: LocalCustomer, a: Partial<Record<EntryType, number>>) => Promise<boolean>;
-  onNext: (c: LocalCustomer) => void;
+  onNext: (c: LocalCustomer, saved: boolean) => void;
   onChangeAmount: (e: LocalEntry, amount: number) => Promise<boolean>;
   onRemove: (e: LocalEntry) => Promise<void>;
 };
@@ -399,7 +401,7 @@ function CustomerBody({ customer, date, canWrite, rows, onClose, onSave, onNext,
     const ok = await onSave(customer, Object.fromEntries(TYPES.map((x) => [x, Number(amounts[x]) || 0])));
     setSaving(false);
     if (!ok) return;
-    if (goNext) onNext(customer);
+    if (goNext) onNext(customer, true);
     else onClose();
   };
 
@@ -515,10 +517,12 @@ function CustomerBody({ customer, date, canWrite, rows, onClose, onSave, onNext,
             <View style={{ flex: 1 }}>
               <Button variant="outline" title={t('Save')} disabled={!hasAny || saving} onPress={() => submit(false)} />
             </View>
-            <View style={{ flex: 1.6 }}>
-              <Button title={saving ? t('Saving…') : t('Save & next')} disabled={!hasAny} loading={saving} onPress={() => submit(true)} />
+            {/* skip this customer: nothing typed here is saved */}
+            <View style={{ flex: 1 }}>
+              <Button variant="secondary" title={t('Next')} icon="skip-forward" disabled={saving} onPress={() => onNext(customer, false)} />
             </View>
           </View>
+          <Button title={saving ? t('Saving…') : t('Save & next')} disabled={!hasAny} loading={saving} onPress={() => submit(true)} full />
         </View>
       ) : (
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>

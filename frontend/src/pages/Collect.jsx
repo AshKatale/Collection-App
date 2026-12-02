@@ -219,13 +219,17 @@ export default function Collect() {
     });
   }, [ordered, perCustomer, search, filter]);
 
-  /** After "Save & next": open the next customer in my sequence who has nothing recorded for this day. */
-  const openNext = (after) => {
+  /**
+   * "Next" / "Save & next": open the next customer in my sequence who has nothing recorded for this day.
+   * `saved`: the current customer was just saved (so when nobody is left, everything is collected).
+   */
+  const openNext = (after, saved) => {
     const from = ordered.findIndex((c) => c.id === after.id);
     for (let step = 1; step < ordered.length; step += 1) {
       const c = ordered[(from + step) % ordered.length];
       if (!(totalOf(perCustomer.get(c.id)) > 0)) return setActive(c);
     }
+    if (!saved) return toast.info('No other pending customers');
     setActive(null);
     return toast.success('All customers are collected');
   };
@@ -546,7 +550,7 @@ function CustomerSheet({ customer, date, canWrite, rows, onClose, onSave, onNext
     const ok = await onSave(customer, amounts);
     setSaving(false);
     if (!ok) return;
-    if (goNext) onNext(customer);
+    if (goNext) onNext(customer, true);
     else onClose();
   };
 
@@ -652,6 +656,10 @@ function CustomerSheet({ customer, date, canWrite, rows, onClose, onSave, onNext
           <div className="flex gap-2">
             <button type="submit" value="save" disabled={saving || !hasAny} className="btn-outline flex-1 !py-3 text-base">
               {saving ? 'Saving…' : 'Save'}
+            </button>
+            {/* skip this customer: nothing typed here is saved */}
+            <button type="button" disabled={saving} onClick={() => onNext(customer, false)} className="btn-secondary flex-1 !py-3 text-base">
+              Next
             </button>
             <button type="submit" value="next" disabled={saving || !hasAny} className="btn-primary flex-[2] !py-3 text-base">
               {saving ? 'Saving…' : 'Save & next'}
